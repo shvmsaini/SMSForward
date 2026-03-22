@@ -1,0 +1,27 @@
+*.iml
+.gradle
+.DS_Store
+.idea/
+/local.properties
+/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+
+# Built objects
+*.pyc
+*.class
+
+# Log files
+*.log
+
+# Signing files
+*.jks
+*.keystore
+
+# Google Services
+google-services.json
+
+# Performance profiling
+*.hprof
