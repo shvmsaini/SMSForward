@@ -1,6 +1,14 @@
 # SMS Forward
 
-SMS Forward is a secure Android application designed to forward SMS messages from one device (Sender) to another (Receiver) using a custom Spring Boot backend as a relay. Security and privacy are at the core of this application, ensuring that your messages remain private even while passing through the relay server.
+SMS Forward is a secure Android application designed to forward SMS messages from one device (Sender) to another (Receiver) using a custom Spring Boot backend as a relay.
+
+## 📱 Screenshots
+
+| Role Selection | Pairing Process |
+| :---: | :---: |
+| ![Home Screen](screenshots/home.png) | ![Pairing Screen](screenshots/pair.png) |
+| **Sender Mode** | **Receiver Mode** |
+| ![Sender UI](screenshots/sender.png) | ![Receiver UI](screenshots/receiver.png) |
 
 ## 🌟 Key Features
 - **End-to-End Encryption**: Messages are encrypted locally using AES-GCM before being sent.

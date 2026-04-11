@@ -40,8 +40,7 @@ class BackendRepository {
                 Log.e(TAG, "Failed to send message: ${response.errorBody()?.string()}")
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Exception sending message", e)
-            throw e
+            Log.e(TAG, "Exception sending message - backend might be offline", e)
         }
     }
 
@@ -55,7 +54,6 @@ class BackendRepository {
             }
         } catch (e: Exception) {
             Log.e(TAG, "Exception deleting message", e)
-            throw e
         }
     }
 
@@ -81,8 +79,7 @@ class BackendRepository {
             val request = PairingRequestDto(deviceName = deviceName)
             api.sendPairingRequest(routingId, request)
         } catch (e: Exception) {
-            Log.e(TAG, "Exception sending pairing request", e)
-            throw e
+            Log.e(TAG, "Exception sending pairing request - backend offline?", e)
         }
     }
 
@@ -92,7 +89,6 @@ class BackendRepository {
             api.respondToPairingRequest(routingId, status)
         } catch (e: Exception) {
             Log.e(TAG, "Exception responding to pairing request", e)
-            throw e
         }
     }
 
@@ -120,7 +116,6 @@ class BackendRepository {
             api.clearPairingRequest(routingId)
         } catch (e: Exception) {
             Log.e(TAG, "Exception clearing pairing request", e)
-            throw e
         }
     }
 }
