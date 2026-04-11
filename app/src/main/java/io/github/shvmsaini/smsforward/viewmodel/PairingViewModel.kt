@@ -2,10 +2,11 @@ package io.github.shvmsaini.smsforward.viewmodel
 
 import android.app.Application
 import android.os.Build
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.shvmsaini.smsforward.data.DeviceRole
-import io.github.shvmsaini.smsforward.data.FirebaseRepository
+import io.github.shvmsaini.smsforward.data.BackendRepository
 import io.github.shvmsaini.smsforward.data.PreferenceRepository
 import io.github.shvmsaini.smsforward.util.CryptoUtils
 import kotlinx.coroutines.Job
@@ -19,7 +20,7 @@ import java.util.UUID
 class PairingViewModel(application: Application) : ViewModel() {
 
     private val preferenceRepository = PreferenceRepository(application)
-    private val firebaseRepository = FirebaseRepository()
+    private val backendRepository = BackendRepository()
 
     private val _deviceRole = MutableStateFlow(DeviceRole.UNKNOWN)
     val deviceRole: StateFlow<DeviceRole> = _deviceRole.asStateFlow()
@@ -33,8 +34,8 @@ class PairingViewModel(application: Application) : ViewModel() {
     private val _activePairingIdentifier = MutableStateFlow<String?>(null)
     val activePairingIdentifier: StateFlow<String?> = _activePairingIdentifier.asStateFlow()
 
-    private val _pairingRequest = MutableStateFlow<Map<String, Any>?>(null)
-    val pairingRequest: StateFlow<Map<String, Any>?> = _pairingRequest.asStateFlow()
+    private val _pairingRequest = MutableStateFlow<io.github.shvmsaini.smsforward.data.PairingRequestDto?>(null)
+    val pairingRequest: StateFlow<io.github.shvmsaini.smsforward.data.PairingRequestDto?> = _pairingRequest.asStateFlow()
 
     private var receiverCodeExpirationJob: Job? = null
     private var pairingRequestJob: Job? = null
@@ -44,24 +45,32 @@ class PairingViewModel(application: Application) : ViewModel() {
     }
 
     init {
-        val savedRole = preferenceRepository.getDeviceRole()
-        _deviceRole.value = savedRole
+        viewModelScope.launch {
+            preferenceRepository.userPreferencesFlow.collect { prefs ->
+                val savedRole = try {
+                    DeviceRole.valueOf(prefs.deviceRole.ifEmpty { DeviceRole.UNKNOWN.name })
+                } catch (e: IllegalArgumentException) {
+                    DeviceRole.UNKNOWN
+                }
+                _deviceRole.value = savedRole
 
-        val savedIdentifier = preferenceRepository.getActivePairingIdentifier()
-        _activePairingIdentifier.value = savedIdentifier
+                val savedIdentifier = prefs.activePairingIdentifier.ifEmpty { null }
+                _activePairingIdentifier.value = savedIdentifier
 
-        val savedIsPaired = preferenceRepository.isPaired()
+                val savedIsPaired = prefs.isPaired
 
-        if (savedIsPaired && savedIdentifier != null) {
-            _isPaired.value = true
-        } else {
-            _isPaired.value = false
-            if (savedIsPaired) {
-                preferenceRepository.setPaired(false)
-            }
+                if (savedIsPaired && savedIdentifier != null) {
+                    _isPaired.value = true
+                } else {
+                    _isPaired.value = false
+                    if (savedIsPaired) {
+                        preferenceRepository.setPaired(false)
+                    }
 
-            if (savedRole == DeviceRole.RECEIVER) {
-                generateAndManageNewReceiverCode()
+                    if (savedRole == DeviceRole.RECEIVER) {
+                        generateAndManageNewReceiverCode()
+                    }
+                }
             }
         }
     }
@@ -82,7 +91,7 @@ class PairingViewModel(application: Application) : ViewModel() {
         val routingId = CryptoUtils.getRoutingId(newCode)
         
         pairingRequestJob = viewModelScope.launch {
-            firebaseRepository.observePairingRequest(routingId).collect { request ->
+            backendRepository.observePairingRequest(routingId).collect { request ->
                 _pairingRequest.value = request
             }
         }
@@ -113,21 +122,25 @@ class PairingViewModel(application: Application) : ViewModel() {
     fun selectSenderRole() {
         clearEphemeralReceiverCodeData()
         _deviceRole.value = DeviceRole.SENDER
-        preferenceRepository.setDeviceRole(DeviceRole.SENDER)
+        viewModelScope.launch {
+            preferenceRepository.setDeviceRole(DeviceRole.SENDER)
+            preferenceRepository.setPaired(false)
+            preferenceRepository.setActivePairingIdentifier(null)
+        }
         _isPaired.value = false
-        preferenceRepository.setPaired(false)
         _activePairingIdentifier.value = null
-        preferenceRepository.setActivePairingIdentifier(null)
     }
 
     fun selectReceiverRole() {
         clearEphemeralReceiverCodeData()
         _deviceRole.value = DeviceRole.RECEIVER
-        preferenceRepository.setDeviceRole(DeviceRole.RECEIVER)
+        viewModelScope.launch {
+            preferenceRepository.setDeviceRole(DeviceRole.RECEIVER)
+            preferenceRepository.setPaired(false)
+            preferenceRepository.setActivePairingIdentifier(null)
+        }
         _isPaired.value = false
-        preferenceRepository.setPaired(false)
         _activePairingIdentifier.value = null
-        preferenceRepository.setActivePairingIdentifier(null)
         generateAndManageNewReceiverCode()
     }
 
@@ -135,18 +148,23 @@ class PairingViewModel(application: Application) : ViewModel() {
         if (code.isNotBlank() && _deviceRole.value == DeviceRole.SENDER) {
             val routingId = CryptoUtils.getRoutingId(code)
             viewModelScope.launch {
-                firebaseRepository.sendPairingRequest(routingId, Build.MODEL)
+                Log.d("PairingViewModel", "Sender submitting pairing code for routingId: $routingId")
+                backendRepository.sendPairingRequest(routingId, Build.MODEL)
                 
-                firebaseRepository.observePairingRequest(routingId).collect { response ->
-                    val status = response?.get("status") as? String
+                // Observe the request status
+                backendRepository.observePairingRequest(routingId).collect { response ->
+                    _pairingRequest.value = response
+                    val status = response?.status
+                    Log.d("PairingViewModel", "Sender observed pairing status: $status")
+                    
                     if (status == "accepted") {
                         _isPaired.value = true
-                        preferenceRepository.setPaired(true)
                         _activePairingIdentifier.value = code
-                        preferenceRepository.setActivePairingIdentifier(code)
-                        firebaseRepository.clearPairingRequest(routingId)
+                        preferenceRepository.updatePairing(true, code)
+                        backendRepository.clearPairingRequest(routingId)
                     } else if (status == "declined") {
-                        firebaseRepository.clearPairingRequest(routingId)
+                        _pairingRequest.value = null
+                        backendRepository.clearPairingRequest(routingId)
                     }
                 }
             }
@@ -159,26 +177,25 @@ class PairingViewModel(application: Application) : ViewModel() {
         
         viewModelScope.launch {
             if (accept) {
-                firebaseRepository.respondToPairingRequest(routingId, true)
                 _isPaired.value = true
-                preferenceRepository.setPaired(true)
                 _activePairingIdentifier.value = currentCode
-                preferenceRepository.setActivePairingIdentifier(currentCode)
+                preferenceRepository.updatePairing(true, currentCode)
+                backendRepository.respondToPairingRequest(routingId, true)
             } else {
-                firebaseRepository.respondToPairingRequest(routingId, false)
+                backendRepository.respondToPairingRequest(routingId, false)
                 _pairingRequest.value = null
             }
         }
     }
 
     fun confirmReceiverPairing() {
-        // This is now replaced by respondToPairingRequest but keeping for compatibility if needed
         val currentCode = _receiverPairingCode.value
         if (currentCode != null && _deviceRole.value == DeviceRole.RECEIVER) {
             _isPaired.value = true
-            preferenceRepository.setPaired(true)
             _activePairingIdentifier.value = currentCode
-            preferenceRepository.setActivePairingIdentifier(currentCode)
+            viewModelScope.launch {
+                preferenceRepository.updatePairing(true, currentCode)
+            }
         }
     }
 
@@ -187,7 +204,9 @@ class PairingViewModel(application: Application) : ViewModel() {
         _deviceRole.value = DeviceRole.UNKNOWN
         _isPaired.value = false
         _activePairingIdentifier.value = null
-        preferenceRepository.clearAll()
+        viewModelScope.launch {
+            preferenceRepository.clearAll()
+        }
     }
 
     override fun onCleared() {

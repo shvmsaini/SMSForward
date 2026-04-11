@@ -46,7 +46,7 @@ fun ReceiverPairingScreen(
     val scope = rememberCoroutineScope()
 
     if (pairingRequest != null) {
-        val deviceName = pairingRequest!!["deviceName"] as? String ?: "Unknown Device"
+        val deviceName = pairingRequest?.deviceName ?: "Unknown Device"
         AlertDialog(
             onDismissRequest = { pairingViewModel.respondToPairingRequest(false) },
             title = { Text("Pairing Request") },

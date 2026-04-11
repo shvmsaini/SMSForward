@@ -1,3 +1,4 @@
+# Android/Common
 *.iml
 .gradle
 .DS_Store
@@ -9,9 +10,10 @@
 .cxx
 local.properties
 
-# Built objects
+# Kotlin/Java
 *.pyc
 *.class
+/out/
 
 # Log files
 *.log
@@ -25,3 +27,15 @@ google-services.json
 
 # Performance profiling
 *.hprof
+
+# Backend (Spring Boot)
+/backend/build/
+/backend/.gradle/
+/backend/out/
+
+# Proto generated files (should be generated on build)
+app/src/main/java/io/github/shvmsaini/smsforward/data/UserPreferences.java
+app/src/main/java/io/github/shvmsaini/smsforward/data/UserPreferencesOrBuilder.java
+app/src/main/java/io/github/shvmsaini/smsforward/data/SavedSms.java
+app/src/main/java/io/github/shvmsaini/smsforward/data/SavedSmsOrBuilder.java
+app/src/main/java/io/github/shvmsaini/smsforward/data/UserPrefs.java

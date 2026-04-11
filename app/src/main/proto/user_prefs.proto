@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+option java_package = "io.github.shvmsaini.smsforward.data";
+option java_multiple_files = true;
+
+message UserPreferences {
+    string device_role = 1;
+    bool is_paired = 2;
+    string active_pairing_identifier = 3;
+    repeated SavedSms sms_history = 4;
+}
+
+message SavedSms {
+    string id = 1;
+    string sender = 2;
+    string body = 3;
+    int64 timestamp = 4;
+}

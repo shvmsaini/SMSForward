@@ -1,60 +1,116 @@
 package io.github.shvmsaini.smsforward.data
 
 import android.content.Context
-import android.content.SharedPreferences
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
+import androidx.datastore.core.DataStore
+import androidx.datastore.core.DataStoreFactory
+import com.google.crypto.tink.Aead
+import com.google.crypto.tink.KeyTemplates
+import com.google.crypto.tink.aead.AeadConfig
+import com.google.crypto.tink.integration.android.AndroidKeysetManager
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import java.io.File
 
 class PreferenceRepository(context: Context) {
 
-    private val masterKey = MasterKey.Builder(context)
-        .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-        .build()
-
-    private val sharedPreferences: SharedPreferences = EncryptedSharedPreferences.create(
-        context,
-        "pairing_prefs_encrypted",
-        masterKey,
-        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-    )
-
     companion object {
-        private const val KEY_DEVICE_ROLE = "device_role"
-        private const val KEY_IS_PAIRED = "is_paired"
-        private const val KEY_ACTIVE_PAIRING_IDENTIFIER = "active_pairing_identifier"
+        @Volatile
+        private var INSTANCE: DataStore<UserPreferences>? = null
+
+        private fun getDataStore(context: Context): DataStore<UserPreferences> {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: buildDataStore(context).also { INSTANCE = it }
+            }
+        }
+
+        private fun buildDataStore(context: Context): DataStore<UserPreferences> {
+            AeadConfig.register()
+            val aead = AndroidKeysetManager.Builder()
+                .withSharedPref(context.applicationContext, "tink_keyset", "tink_prefs")
+                .withKeyTemplate(KeyTemplates.get("AES256_GCM"))
+                .withMasterKeyUri("android-keystore://tink_master_key")
+                .build().keysetHandle.getPrimitive(Aead::class.java)
+
+            return DataStoreFactory.create(
+                serializer = UserPreferencesSerializer(aead),
+                produceFile = { File(context.applicationContext.filesDir, "user_prefs.pb") }
+            )
+        }
     }
 
-    fun getDeviceRole(): DeviceRole {
-        val roleName = sharedPreferences.getString(KEY_DEVICE_ROLE, DeviceRole.UNKNOWN.name)
+    private val dataStore: DataStore<UserPreferences> = getDataStore(context)
+
+    val userPreferencesFlow: Flow<UserPreferences> = dataStore.data
+
+    suspend fun getDeviceRole(): DeviceRole {
+        val prefs = userPreferencesFlow.first()
         return try {
-            DeviceRole.valueOf(roleName ?: DeviceRole.UNKNOWN.name)
+            DeviceRole.valueOf(prefs.deviceRole.ifEmpty { DeviceRole.UNKNOWN.name })
         } catch (e: IllegalArgumentException) {
             DeviceRole.UNKNOWN
         }
     }
 
-    fun setDeviceRole(role: DeviceRole) {
-        sharedPreferences.edit().putString(KEY_DEVICE_ROLE, role.name).apply()
+    suspend fun setDeviceRole(role: DeviceRole) {
+        dataStore.updateData { currentPrefs ->
+            currentPrefs.toBuilder().setDeviceRole(role.name).build()
+        }
     }
 
-    fun isPaired(): Boolean {
-        return sharedPreferences.getBoolean(KEY_IS_PAIRED, false)
+    suspend fun isPaired(): Boolean {
+        return userPreferencesFlow.first().isPaired
     }
 
-    fun setPaired(paired: Boolean) {
-        sharedPreferences.edit().putBoolean(KEY_IS_PAIRED, paired).apply()
+    suspend fun setPaired(paired: Boolean) {
+        dataStore.updateData { currentPrefs ->
+            currentPrefs.toBuilder().setIsPaired(paired).build()
+        }
     }
 
-    fun getActivePairingIdentifier(): String? {
-        return sharedPreferences.getString(KEY_ACTIVE_PAIRING_IDENTIFIER, null)
+    suspend fun updatePairing(paired: Boolean, identifier: String?) {
+        dataStore.updateData { currentPrefs ->
+            currentPrefs.toBuilder()
+                .setIsPaired(paired)
+                .setActivePairingIdentifier(identifier ?: "")
+                .build()
+        }
     }
 
-    fun setActivePairingIdentifier(identifier: String?) {
-        sharedPreferences.edit().putString(KEY_ACTIVE_PAIRING_IDENTIFIER, identifier).apply()
+    suspend fun getActivePairingIdentifier(): String? {
+        val identifier = userPreferencesFlow.first().activePairingIdentifier
+        return if (identifier.isNullOrEmpty()) null else identifier
     }
 
-    fun clearAll() {
-        sharedPreferences.edit().clear().apply()
+    suspend fun setActivePairingIdentifier(identifier: String?) {
+        dataStore.updateData { currentPrefs ->
+            currentPrefs.toBuilder().setActivePairingIdentifier(identifier ?: "").build()
+        }
+    }
+
+    suspend fun clearAll() {
+        dataStore.updateData { UserPreferences.getDefaultInstance() }
+    }
+
+    suspend fun saveMessages(messages: List<SmsMessageData>) {
+        dataStore.updateData { currentPrefs ->
+            val savedSmsList = messages.map { msg ->
+                SavedSms.newBuilder()
+                    .setId(msg.id)
+                    .setSender(msg.sender)
+                    .setBody(msg.body)
+                    .setTimestamp(msg.timestamp)
+                    .build()
+            }
+            currentPrefs.toBuilder()
+                .clearSmsHistory()
+                .addAllSmsHistory(savedSmsList)
+                .build()
+        }
+    }
+
+    suspend fun clearMessages() {
+        dataStore.updateData { currentPrefs ->
+            currentPrefs.toBuilder().clearSmsHistory().build()
+        }
     }
 }
